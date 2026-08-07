@@ -1,6 +1,6 @@
 
 
-#General description:
+# General description:
 
 We create an application for NN modeling. The general aim is to build a cloud version. Suitable for different models, workloads and hardware.
 
