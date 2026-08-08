@@ -1,556 +1,577 @@
+&nbsp;
 
-
-# General description:
+### General description:
 
 We create an application for NN modeling. The general aim is to build a cloud version. Suitable for different models, workloads and hardware.
 
 В рамках настоящей задачи предстоит архитектурно разделить frontend и бизнес-логику.  Frontend должен стать легковесным микро-сервисом, ответственным за отрисовку и взаимодействие с пользователем.
 
-The task is to implement general architecture of Intermediate micro-service, setup and define all interfaces, requests and responses, utilizing command/event pattern. Below is detailed description.
+The task is to implement general architecture of `Intermediate` micro-service, setup and define all interfaces, requests and responses, utilizing `command/event pattern`. Below is detailed description.
 
-Terms and definitions:
+### Terms and definitions:
 
-Shape (type) inference - the process of tensor's shape-type propagation and translation(a) from "IN" ports to "OUT" ports of arbitrary block X;(b) from every "OUT" port of block X to corresponding "IN" port of connected block Y.
+1) **{red}(Shape \(type\) inference) -** the process of tensor's shape-type propagation and translation
+   (a) from "`IN`" ports to "`OUT`" ports of arbitrary block X;
+   (b) from every "OUT" port of block X to corresponding "IN" port of connected block Y.
 
-Example: If port "out" of MatMul1 got value (Tensor[10x10], Float16) and connected to some port "IN" of other block, then shape is inherited as is (Tensor[10x10], Float16). If MatMul1 have any input port connected to some other output, then "OUT" port value is inherited according to block internal shape-type inference rules (axb * bxc -> axc).
+   **Example**: If port "out" of `MatMul1` got value (`Tensor[10x10], Float16`) and connected to some port "`IN`" of other block, then shape is inherited as is (`Tensor[10x10], Float16`). If `MatMul1` have any input port connected to some other output, then "`OUT`" port value is inherited according to block internal shape-type inference rules (axb \* bxc -\> axc).
 
-We separate several kinds of frontend-IR interaction to leverage and balance user experience and architectural complexity:
+2) We separate several kinds of frontend-IR interaction to leverage and balance user experience and architectural complexity:
 
-Pessimistic change - do nothing until IR says.
+   * **{red}(Pessimistic change) -** do nothing until IR says.
+   * **{red}(Optimistic change)** - do the logic (or part), assuming it will comply with IR updates.
+   * **{red}(O-P change)** - do the logic (or part) for quick response, but this action can be invalidated by IR later.
 
-Optimistic change - do the logic (or part), assuming it will comply with IR updates.
+3) **{red}(Domain)** - is a subgraph in model directed graph, node set, that can be executed (traversed) independently from other model parts (domains). Represent, for example, single parallel rank. Domains are usually connected with collective operation or multi-processing primitives (Reduce, Scatter, Gather, Send/Recv, AllReduce, ReduceScatter, AllGather, AllToAll, AllToAllv, etc.). Single domain maps to single device.
 
-O-P change - do the logic (or part) for quick response, but this action can be invalidated by IR later.
-
-Domain - is a subgraph in model directed graph, node set, that can be executed (traversed) independently from other model parts (domains). Represent, for example, single parallel rank. Domains are usually connected with collective operation or multi-processing primitives (Reduce, Scatter, Gather, Send/Recv, AllReduce, ReduceScatter, AllGather, AllToAll, AllToAllv, etc.). Single domain maps to single device.
-
-Target micro-services:
+### Target micro-services:
 
 Three microservices are about to be built:
 
-Frontend service, managed by user. sending commands to IR (intermediate service), utilizing command/event stream;
+1. **Frontend** service, managed by user. sending commands to IR (intermediate service), utilizing command/event stream;
+2. **Intermediate** representation (IR), keeping all 100k blocks inside, but without frontend machinery. Other blocks are rendered and instantiated in GUI only if nested block is entered. And also there is a third model, instantiated only at "run". IR is a logic owner, responsible for most business logic, focusing on model creation.
+3. **Backend** service, playing it's part only when "run" clicked by user. Sequence of commands reaches the backend, it gets the lightweight model and run it, performing progress/warnings/errors events push back to IR and frontend. This is basically View-Model-Controller architecture modification. Here model and controller are united in IR, and also separate backend micro-service is used for model simulation.
 
-Intermediate representation (IR), keeping all 100k blocks inside, but without frontend machinery. Other blocks are rendered and instantiated in GUI only if nested block is entered. And also there is a third model, instantiated only at "run". IR is a logic owner, responsible for most business logic, focusing on model creation.
+&nbsp;
 
-Backend service, playing it's part only when "run" clicked by user. Sequence of commands reaches the backend, it gets the lightweight model and run it, performing progress/warnings/errors events push back to IR and frontend. This is basically View-Model-Controller architecture modification. Here model and controller are united in IR, and also separate backend micro-service is used for model simulation.
+### Pipelines for every interaction:
 
+#### **1) Block addition.**
 
+\<Frontend\>
 
-Pipelines for every interaction:
+1. User double-clicks on block in block library, or drag-and-drop the block on current canvas.
 
-1) Block addition.
+2. Frontend acquire (block type, birth position, layout direction, ..), formulate request to IR (with add_block command) and sends, awaiting response;
 
-<Frontend>
+\<IR\>
 
-User double-clicks on block in block library, or drag-and-drop the block on current canvas.
+1. Get request from frontend, create IR block, sets all frontend parameters (position, size, direction). Create unique name using NameCounter (append by some id, e.g. "MatMul 12"). Evaluate parameters, hidden parameters and sends full block snapshot to frontend (block_added event), containing all necessary data.
 
-Frontend acquire (block type, birth position, layout direction, ..), formulate request to IR (with add_block command) and sends, awaiting response;
+\<Frontend\>
 
-<IR>
+1. Get response from IR, parse, and create frontend block. Sets all the parameters.
 
-Get request from frontend, create IR block, sets all frontend parameters (position, size, direction). Create unique name using NameCounter (append by some id, e.g. "MatMul 12"). Evaluate parameters, hidden parameters and sends full block snapshot to frontend (block_added event), containing all necessary data.
+&nbsp;
 
-<Frontend>
+#### **2) Selection removal** (for blocks and connections).
 
-Get response from IR, parse, and create frontend block. Sets all the parameters.
+\<Frontend\>
 
+1. Utilize optimistic approach. Immediately remove block from GUI. Also remove GUI connections to other ports. This leads to better user experience, but require to write some logic to detect dependent connections for ports on frontend.
 
+2. Send remove_selection with entity ids (connections and blocks) to IR. Listen for response.
 
-2) Selection removal (for blocks and connections).
+\<IR\>
 
-<Frontend>
+1. Get command. Apply changes to IR model. Proceed shape inference to get new port values for every dependent block (port value = None inference).
 
-Utilize optimistic approach. Immediately remove block from GUI. Also remove GUI connections to other ports. This leads to better user experience, but require to write some logic to detect dependent connections for ports on frontend.
+2. Prepare port update metadata. Send port_value_updated event (optional, and possibly several).
 
-Send remove_selection with entity ids (connections and blocks) to IR. Listen for response.
+\<Frontend\>
 
-<IR>
+1. Get info from IR (port_value_updated). Display new values for related ports.
 
-Get command. Apply changes to IR model. Proceed shape inference to get new port values for every dependent block (port value = None inference).
+&nbsp;
 
-Prepare port update metadata. Send port_value_updated event (optional, and possibly several).
+#### **3) Rotate selection** (blocks. single or multiple).
 
-<Frontend>
+\<Frontend\>
 
-Get info from IR (port_value_updated). Display new values for related ports.
+1. Utilize optimistic approach. Immediately rotate all blocks selected from common origin (center). Compute new positions. Decompose affect to move_selection and rotate_selection commands for IR (for each block there will be separate delta position). Send to IR.
 
+\<IR\>
 
+1. Get commands from frontend. Apply deltas to update rotations and positions of every block.
 
-3) Rotate selection (blocks. single or multiple).
+&nbsp;
 
-<Frontend>
+#### **4) Resize selection** (blocks. single or multiple).
 
-Utilize optimistic approach. Immediately rotate all blocks selected from common origin (center). Compute new positions. Decompose affect to move_selection and rotate_selection commands for IR (for each block there will be separate delta position). Send to IR.
+\<Frontend\>
 
-<IR>
+1. Utilize optimistic approach. Immediately resize all blocks selected. Alike miro or paint. Compute new positions and sizes. Decompose affect to move_selection and resize_selection commands for IR (for each block there will be separate delta position). Send to IR.
 
-Get commands from frontend. Apply deltas to update rotations and positions of every block.
+\<IR\>
 
+1. Get commands from frontend. Apply deltas to update sizes (by multiply on scale) and positions of every block.
 
+&nbsp;
 
-4) Resize selection (blocks. single or multiple).
+#### **5) Move selection** (blocks. single or multiple).
 
-<Frontend>
+\<Frontend\>
 
-Utilize optimistic approach. Immediately resize all blocks selected. Alike miro or paint. Compute new positions and sizes. Decompose affect to move_selection and resize_selection commands for IR (for each block there will be separate delta position). Send to IR.
+1. Utilize optimistic approach. Fronted smoothly move all selected entities together. When RMB is released - calculate delta position and send move_selection command to IR.
 
-<IR>
+\<IR\>
 
-Get commands from frontend. Apply deltas to update sizes (by multiply on scale) and positions of every block.
+1. Get command from frontend. Apply delta to update positions of every block.
 
+&nbsp;
 
+#### **6) Change block parameter.**
 
-5) Move selection (blocks. single or multiple).
+\<Frontend\>
 
-<Frontend>
+1. When new value is set in UI block settings - send set_block_parameter command to IR, containing new target value.
 
-Utilize optimistic approach. Fronted smoothly move all selected entities together. When RMB is released - calculate delta position and send move_selection command to IR.
+\<IR\>
 
-<IR>
+1. Get command from frontend. Validate value conversion from string to native type (Enums, tensors, regular types).
 
-Get command from frontend. Apply delta to update positions of every block.
+2. If conversion/validation failed - send corresponding message back to Frontend. In Frontend - print message for user. If no updates from user at settings dialog closed - fall back to original value.
 
+3. If value conversion passed, and value is valid - update the parameter. Evaluate new rejected (hidden) parameters for frontend, new icon (id needed by polymorphic behavior) and new size, new port set (if changed ports amount), evaluate new shapes and types (if needed). Delete connections if some port of block disappeared.
 
+4. Construct response with (parameter_updated, icon_updated(optional), size_changed(optional), ports_updated(optional), port_value_updated(optional, several)) events. Send to Frontend.
 
-6) Change block parameter.
+\<Frontend\>
 
-<Frontend>
+1. Process events from IR. Update view.
 
-When new value is set in UI block settings - send set_block_parameter command to IR, containing new target value.
+&nbsp;
 
-<IR>
+#### **7) Connect ports** - hybrid (O-P) approach for better user experience.
 
-Get command from frontend. Validate value conversion from string to native type (Enums, tensors, regular types).
+\<Frontend\>
 
-If conversion/validation failed - send corresponding message back to Frontend. In Frontend - print message for user. If no updates from user at settings dialog closed - fall back to original value.
+1. When ports are connected - immediately draw a connection. Send add_connection command to IR.
 
-If value conversion passed, and value is valid - update the parameter. Evaluate new rejected (hidden) parameters for frontend, new icon (id needed by polymorphic behavior) and new size, new port set (if changed ports amount), evaluate new shapes and types (if needed). Delete connections if some port of block disappeared.
+\<IR\>
 
-Construct response with (parameter_updated, icon_updated(optional), size_changed(optional), ports_updated(optional), port_value_updated(optional, several)) events. Send to Frontend.
+1. Get data. Validate connection (port types, shapes, connection conflicts, other rules).
 
-<Frontend>
+2. If invalid - send connection_failed event to Frontend. Remove connection.
 
-Process events from IR. Update view.
+3. If Valid - process chain shape inference, send connection_added and port_value_updated (optional and several) event(s) to Frontend.
 
+\<Frontend\>
 
+1. Get data, update port values. Apply other changes needed.
 
-7) Connect ports - hybrid (O-P) approach for better user experience.
+&nbsp;
 
-<Frontend>
+#### **8) Disconnect ports** - optimistic.
 
-When ports are connected - immediately draw a connection. Send add_connection command to IR.
+\<Frontend\>
 
-<IR>
+1. Immediately disc onnect GUI connection. Send request to IR.
 
-Get data. Validate connection (port types, shapes, connection conflicts, other rules).
+\<IR\>
 
-If invalid - send connection_failed event to Frontend. Remove connection.
+1. Get data. Remove connection from model. Perform shape inference on dependent blocks.
 
-If Valid - process chain shape inference, send connection_added and port_value_updated (optional and several) event(s) to Frontend.
+2. Construct port_value_updated (optional, several) events and send to Frontend.
 
-<Frontend>
+\<Frontend\>
 
-Get data, update port values. Apply other changes needed.
+1. Get data, update port values.
 
+&nbsp;
 
+#### **9) Save model**
 
-8) Disconnect ports - optimistic.
+\<Frontend\>
 
-<Frontend>
+1. Send save_model command, containing save path (on server, dedicated user space) to IR.
 
-Immediately disc onnect GUI connection. Send request to IR.
+\<IR\>
 
-<IR>
+1. Serialize model (json-like) and save. Notify user on saving (through message to Frontend).
 
-Get data. Remove connection from model. Perform shape inference on dependent blocks.
+&nbsp;
 
-Construct port_value_updated (optional, several) events and send to Frontend.
+#### **10) Load model**
 
-<Frontend>
+\<Frontend\>
 
-Get data, update port values.
+1. Send load request to IR (contain load path on server);
 
+\<IR\>
 
+1. Get command. Use serialization module to instantiate IR model. Restore blocks, connections, NameCounter. Prepare complete model snapshot and send to Frontend (series of block_added, connection_added events for top-level nested system).
 
-9) Save model
+\<Frontend\>
 
-<Frontend>
+1. Get model snapshot. Clear old model from canvas (if any). Display new model (top level nested system).
 
-Send save_model command, containing save path (on server, dedicated user space) to IR.
+&nbsp;
 
-<IR>
+#### **11) Run model**
 
-Serialize model (json-like) and save. Notify user on saving (through message to Frontend).
+\<FRONTEND\>
 
+1. Block model (canvas) from editing;
 
+2. Send run command to IR (F -\> IR interaction_5);
 
-10) Load model
+3. Listen through web sockets:
 
-<Frontend>
+4. (Get and Display message on simulation start on interaction_1)
 
-Send load request to IR (contain load path on server);
+5. (Get and Display messages on simulation progress and status on interaction_2)
 
-<IR>
+6. (Get and display simulation end message. Display results on interaction_3)
 
-Get command. Use serialization module to instantiate IR model. Restore blocks, connections, NameCounter. Prepare complete model snapshot and send to Frontend (series of block_added, connection_added events for top-level nested system).
+\<INTERMEDIATE\>
 
-<Frontend>
+1. On interaction_5:
+   1) Get command from frontend;
+   2) Validate model;
+   3) Construct lightweight model for backend;
+   4) Assign simulation_id
+   5) Send run command with model representation to backend (IR -\> B interaction_4)
+   6) Send "Simulation started" message event to frontend (IR -\> F interaction_1)
+   7) Assign separate subscription to Backend events
 
-Get model snapshot. Clear old model from canvas (if any). Display new model (top level nested system).
+2. interaction_2: Listen to events from backend. Process and send certain Events to frontend on interaction_6.
 
+3. interaction_3: Catch, process and redirect to Frontend) on interaction_7.
 
+\<BACKEND\>
 
-11) Run model
+1. On interaction_4:
+   1) Get simulation command with all the data.
+   2) Create Executor for this simulation_id
+   3) Start simulation.
+   4) Send Progress events (or any other necessary events) to IR stream (B -\> IR interaction_6). Some real-time metrics, statuses, warnings, errors.
+   5) End simulation, prepare results
+   6) Send "Simulation End" event together with results (if any other) (B -\> IR interaction_7)
 
-<FRONTEND>
+&nbsp;
 
-Block model (canvas) from editing;
+#### **12) Cancel run**
 
-Send run command to IR (F -> IR interaction_5);
+\<Frontend\>
 
-Listen through web sockets:
+1. Send cancel_run command;
 
-(Get and Display message on simulation start on interaction_1)
+\<IR\>
 
-(Get and Display messages on simulation progress and status on interaction_2)
+1. Get command. Send cancel_run command to Backend;
 
-(Get and display simulation end message. Display results on interaction_3)
+\<Backend\>
 
-<INTERMEDIATE>
+1. Terminate execution safely. Clean-up. Send run_cancelled event to IR;
 
-On interaction_5:
+\<IR\>
 
-Get command from frontend;
+1. Get event. Send alike event to frontend.
 
-Validate model;
+\<Frontend\>
 
-Construct lightweight model for backend;
+1. Get event on cancellation. Possibly with some results. Display message.
 
-Assign simulation_id
+&nbsp;
 
-Send run command with model representation to backend (IR -> B interaction_4)
+#### **13) Copy**
 
-Send "Simulation started" message event to frontend (IR -> F interaction_1)
+\<Frontend\>
 
-Assign separate subscription to Backend events
+1. Serialize internally. Do not send anything to IR. Keep local snapshot.
 
-interaction_2: Listen to events from backend. Process and send certain Events to frontend on interaction_6.
+&nbsp;
 
-interaction_3: Catch, process and redirect to Frontend) on interaction_7.
+#### **14) Paste**
 
-<BACKEND>
+\<Frontend\>
 
-On interaction_4:
+1. Use serialized data to construct and send paste_selection command to IR;
 
-Get simulation command with all the data.
+\<IR\>
 
-Create Executor for this simulation_id
+1. Get command. Create selected objects from scratch.
 
-Start simulation.
+2. Generate new names, according to NameCounter. Restore connections and parameters. Place blocks. Evaluate paste position, using cursor position, and original objects positions.
 
-Send Progress events (or any other necessary events) to IR stream (B -> IR interaction_6). Some real-time metrics, statuses, warnings, errors.
+3. Perform fresh shape inference. Prepare block_added and connection_added event series. Send to frontend.
 
-End simulation, prepare results
+\<Frontend\>
 
-Send "Simulation End" event together with results (if any other) (B -> IR interaction_7)
+1. Get data from IR. Spawn new objects.
 
+&nbsp;
 
+### **Planned features:**
 
-12) Cancel run
+#### **15) Switch to/from hardware/model editor.**
 
-<Frontend>
+\<Frontend\>
 
-Send cancel_run command;
+1. Switch to another dedicated canvas with separate blocks library (operators and proxy-level controls for model building / npus, cpus, switches, sockets, wires for hardware building). Send switch_editor command to IR.
 
-<IR>
+\<IR\>
 
-Get command. Send cancel_run command to Backend;
+1. Prepare last-used nested system snapshot and send to frontend.
 
-<Backend>
+\<Frontend\>
 
-Terminate execution safely. Clean-up. Send run_cancelled event to IR;
+1. Render corresponding library panels and objects on canvas. Get snapshots from IR.
 
-<IR>
+&nbsp;
 
-Get event. Send alike event to frontend.
-
-<Frontend>
-
-Get event on cancellation. Possibly with some results. Display message.
-
-
-
-13) Copy
-
-<Frontend>
-
-Serialize internally. Do not send anything to IR. Keep local snapshot.
-
-
-
-14) Paste
-
-<Frontend>
-
-Use serialized data to construct and send paste_selection command to IR;
-
-<IR>
-
-Get command. Create selected objects from scratch.
-
-Generate new names, according to NameCounter. Restore connections and parameters. Place blocks. Evaluate paste position, using cursor position, and original objects positions.
-
-Perform fresh shape inference. Prepare block_added and connection_added event series. Send to frontend.
-
-<Frontend>
-
-Get data from IR. Spawn new objects.
-
-
-
-Planned features:
-
-15) Switch to/from hardware/model editor.
-
-<Frontend>
-
-Switch to another dedicated canvas with separate blocks library (operators and proxy-level controls for model building / npus, cpus, switches, sockets, wires for hardware building). Send switch_editor command to IR.
-
-<IR>
-
-Prepare last-used nested system snapshot and send to frontend.
-
-<Frontend>
-
-Render corresponding library panels and objects on canvas. Get snapshots from IR.
-
-
-
-16,17,18) Parameter change, connect/disconnect for hardware editor
+#### **16,17,18) Parameter change, connect/disconnect for hardware editor**
 
 Alike for model editor.
 
+&nbsp;
 
+#### **19) Create nested block** (subsystem).
 
-19) Create nested block (subsystem).
+\<Frontend\>
 
-<Frontend>
+1. Collect selected entities (blocks) to be inside nested system (if any blocks selected). Or just create empty subsystem block (RMB \> create subsystem). Send create_subsystem command to IR.
 
-Collect selected entities (blocks) to be inside nested system (if any blocks selected). Or just create empty subsystem block (RMB > create subsystem). Send create_subsystem command to IR.
+\<IR\>
 
-<IR>
+1. Get command. Validate operation. Detect boundary connections to process.
 
-Get command. Validate operation. Detect boundary connections to process.
+2. For every boundary connection create nested subsystem ports. Example: initially have bl_A, bl_B, bl_C blocks with connections \[bl_A.a -\> bl_B.b, bl_B.out -\> bl_c.in\] and bl_B, bl_C selected to be in subsystem. Then create subsystem Sys1. Outside we will have only two blocks now: bl_A and Sys1, connected with bl_A.a -\> Sys1.b. Inside Sys1 there is two blocks, connected as before - bl_B and bl_C. And also added special type "IN" block, named "a" with connection a -\> bl_B.b.
 
-For every boundary connection create nested subsystem ports. Example: initially have bl_A, bl_B, bl_C blocks with connections [bl_A.a -> bl_B.b, bl_B.out -> bl_c.in] and bl_B, bl_C selected to be in subsystem. Then create subsystem Sys1. Outside we will have only two blocks now: bl_A and Sys1, connected with bl_A.a -> Sys1.b. Inside Sys1 there is two blocks, connected as before - bl_B and bl_C. And also added special type "IN" block, named "a" with connection a -> bl_B.b.
+3. Collect data for frontend event. Send.
 
-Collect data for frontend event. Send.
+\<Frontend\>
 
-<Frontend>
+1. Get Event from IR. Display new block. Selected blocks removed and assumed inside.
 
-Get Event from IR. Display new block. Selected blocks removed and assumed inside.
+&nbsp;
 
-
-
-20) Generate code
+#### 20) Generate code
 
 Send command to IR. IR generates python, torch-like code and saves to some file.py on server.
 
+&nbsp;
 
-
-21) Undo
+#### 21) Undo
 
 Utilize delta approach with versioning.
 
+&nbsp;
 
-
-22) Redo
+#### 22) Redo
 
 Comply with Undo.
 
+&nbsp;
 
-
-23) Show domains
+#### 23) Show domains 
 
 Run a graph procedure on IR, that assigns every node a domain id. Nodes inside common domain will have same domain_id. Transition nodes (communications) will be assigned source and destination domain ids. This information gathered into domains_detected Event and sent to Fronted. Every domain's nodes colored with corresponding color. Detected domains now is the part of IR model state, that can be managed by user (united/split).
 
+&nbsp;
 
-
-24) Domain set device
+#### 24) Domain set device
 
 User switches to device placement mode of model editor and by clicking on any domain - the domain settings dialog appears. There user can set any desired device (GPU/NPU/CPU. etc), where this domain supposed to be executed. Command sent to IR.
 
+&nbsp;
 
-
-Request & response structure
+### Request & response structure
 
 We employ microservices for frontend, IR and backend (http requests with json-like structures). Frontend is thin, minimal and lightweight. To avoid event and commands code duplication in services, we use scheme-based code generation for every necessary micro-service. Below is the actual structure of every (almost) event and command:
 
 Every request from frontend to IR have the following format:
 
-{
+\{
 
-request_id: xxx,
+ request_id: xxx,
 
-commands: [...]
+ commands: \[...\]
 
-}
+\}
 
 Every response from IR to frontend have format:
 
-{
+\{
 
-parent_request_id: xxx,
+ parent_request_id: xxx,
 
-events: [...]
+ events: \[...\]
 
-}
+\}
 
 Every command have format:
 
-{
+\{
 
-type: "add_block",
+ type: "add_block",
 
-payload: {...}
+ payload: \{...\}
 
-}
+\}
 
 Alike for events:
 
-{
+\{
 
-type: "block_added",
+ type: "block_added",
 
-payload: {...}
+ payload: \{...\}
 
-}
+\}
 
-Here is payloads for every command:
+**Here is payloads for every command:**
 
-add_block: {
+add_block: \{
 
-"block_type": "Conv2D","position": { "x": 320.0, "y": 200.0 },"angle": 0,"parent_system": "ParentCNN_0"
+"block_type": "Conv2D",
+"position": \{ "x": 320.0, "y": 200.0 \},
+"angle": 0,
+"parent_system": "ParentCNN_0"
 
-} can lead to [block_added]
+\} can lead to \[block_added\]
 
-remove_selection: {
+remove_selection: \{
 
-"block_ids": ["b42"],
+"block_ids": \["b42"\],
 
-"connection_ids": ["c42"]
+"connection_ids": \["c42"\]
 
-} can lead to [port_value_updated]
+\} can lead to \[port_value_updated\]
 
-rotate_selection: {
+rotate_selection: \{
 
-"block_ids": ["b42", "c44"],
+"block_ids": \["b42", "c44"\],
 
 "delta_angle": -90,
 
-} can lead to []
+\} can lead to \[\]
 
-resize_selection: {
+resize_selection: \{
 
-"entity_ids": ["b42", "c44"]
+"entity_ids": \["b42", "c44"\]
 
-"scale_ratio": { "kx": 1.2, "ky": 0.9 }
+"scale_ratio": \{ "kx": 1.2, "ky": 0.9 \}
 
-} can lead to []
+\} can lead to \[\]
 
-move_selection: {
+move_selection: \{
 
-"entity_ids": ["b42", "c44"]
+"entity_ids": \["b42", "c44"\]
 
-"delta_position": { "x": 20.0, "y": -40.0 }
+"delta_position": \{ "x": 20.0, "y": -40.0 \}
 
-} can lead to []
+\} can lead to \[\]
 
-set_block_parameter: {
+set_block_parameter: \{
 
-"block_id": "b42","parameter_name": "kernel_size","value": "5"
+"block_id": "b42",
+"parameter_name": "kernel_size",
+"value": "5"
 
-} can lead to [icon_updated, parameter_updated, port_value_updated, ports_updated, size_changed]
+\} can lead to \[icon_updated, parameter_updated, port_value_updated, ports_updated, size_changed\]
 
-add_connection: {
+add_connection: \{
 
 "out_port_id": "p42",
 
 "in_port_id": "p41"
 
-} can lead to [connection_added, port_value_updated, connection_failed]
+\} can lead to \[connection_added, port_value_updated, connection_failed\]
 
-save_model: {
+save_model: \{
 
 "save_path": "folder1/model1"
 
-} can lead to []
+\} can lead to \[\]
 
-load_model: {
+load_model: \{
 
 "load_path": "folder1/model1"
 
-} can lead to [block_added, connection_added]
+\} can lead to \[block_added, connection_added\]
 
-paste_selection: {
+paste_selection: \{
 
-"block_id": ["b42"]
+"block_id": \["b42"\]
 
-"connection_ids": ["c31"]
+"connection_ids": \["c31"\]
 
-"paste_position": { "x": 320.0, "y": 200.0 }
+"paste_position": \{ "x": 320.0, "y": 200.0 \}
 
-} can lead to [block_added, connection_added]
+\} can lead to \[block_added, connection_added\]
 
-run_model: {
+run_model: \{
 
-} can lead to [run_complete]
+\} can lead to \[run_complete\]
 
-Here is payloads for every command:
+**Here is payloads for every command:**
 
-block_added: {
+**block_added**: \{
 
-"block_id": "b42","block_type": "Conv2D","name": "Conv2D 3","position": { "x": 320.0, "y": 200.0 },
+"block_id": "b42",
+"block_type": "Conv2D",
+"name": "Conv2D 3",
+"position": \{ "x": 320.0, "y": 200.0 \},
 
-"size": {"width": 4.0, "height": 4.0},"angle": 0,"icon": "icons/blocks/conv2d_32x32.svg","ports": [...],"parameters": [...]
+"size": \{"width": 4.0, "height": 4.0\},
+"angle": 0,
+"icon": "icons/blocks/conv2d_32x32.svg",
+"ports": \[...\],
+"parameters": \[...\]
 
-} can be issued after [add_block, load_model, paste_selection]
+\} can be issued after \[add_block, load_model, paste_selection\]
 
 where each parameter is:
 
-{
+\{
 
-"backend_name": "kernel_size","display_name": "Kernel","value": 3,"type": "int"
+"backend_name": "kernel_size",
+"display_name": "Kernel",
+"value": 3,
+"type": "int"
 
 "visible": true,
 
-} or {"backend_name": "activation","display_name": "Activation","value": "relu","type": "choice","options": ["relu","sigmoid"],
+\} or \{
+"backend_name": "activation",
+"display_name": "Activation",
+"value": "relu",
+"type": "choice",
+"options": \["relu","sigmoid"\],
 
 "visible": false
 
-}
+\}
 
-and every port is {
+and every port is \{
 
-"position": { "x": 320.0, "y": 200.0 },
+"position": \{ "x": 320.0, "y": 200.0 \},
 
-"size": {"width": 4.0, "height": 4.0},
+"size": \{"width": 4.0, "height": 4.0\},
 
-"port_id" : "p42","name": "input","causality": "in","value": {...}
+"port_id" : "p42",
+"name": "input",
+"causality": "in",
+"value": \{...\}
 
-}
+\}
 
-and value in port is {
+and value in port is \{
 
-"type": "tensor","shape": [?],"dtype": "float16",} or {
+"type": "tensor",
+"shape": \[?\],
+"dtype": "float16",
+\} or \{
 
-"type": "tuple","value": {0: {type": "tensor",shape": [?],dtype": "float32",},1: {type": "tuple",value": {<tuple format value>}}
+"type": "tuple",
+"value": \{
+0: \{
+type": "tensor",
+shape": \[?\],
+dtype": "float32",
+\},
+1: \{
+type": "tuple",
+value": \{\<tuple format value\>\}
+\}
 
-}
+\}
 
-}
+\}
 
-connection_added: {
+**connection_added**: \{
 
 "connection_id": "123xx",
 
@@ -558,29 +579,29 @@ connection_added: {
 
 "in_port_id": "p41"
 
-} can be issued after [add_connection, load_model, paste_selection]
+\} can be issued after \[add_connection, load_model, paste_selection\]
 
-connection_failed: {
+**connection_failed**: \{
 
-} can be issued after [add_connection]
+\} can be issued after \[add_connection\]
 
-port_value_updated: {
+**port_value_updated**: \{
 
 "port_id": "123xx",
 
-"value": {
+"value": \{
 
-"type": "tensor",
+ "type": "tensor",
 
-"shape": [?],
+ "shape": \[?\],
 
-"dtype": "float16",
+ "dtype": "float16",
 
-},
+\},
 
-} can be issued after [set_block_parameter, add_connection, remove_selection]
+\} can be issued after \[set_block_parameter, add_connection, remove_selection\]
 
-parameter_updated: {
+**parameter_updated**: \{
 
 "block_id": "123xx",
 
@@ -590,43 +611,46 @@ parameter_updated: {
 
 "visible": "false"
 
-} can be issued after [set_block_parameter]
+\} can be issued after \[set_block_parameter\]
 
-icon_updated: {
+**icon_updated**: \{
 
 "block_id": "b42",
 
 "icon":"icons/blocks/conv2d_2_port.svg",
 
-} can be issued after [set_block_parameter]message: {
+\} can be issued after \[set_block_parameter\]
+**message**: \{
 
 "message": "internal error"
 
-} can be issued after [any]
+\} can be issued after \[any\]
 
-ports_updated: {
+**ports_updated**: \{
 
 "block_id": xxx,
 
-"ports": []
+"ports": \[\]
 
-} can be issued after [set_block_parameter]
+\} can be issued after \[set_block_parameter\]
 
-size_changed: {
+**size_changed**: \{
 
-"size": {"width": 4.0, "height": 4.0}
+"size": \{"width": 4.0, "height": 4.0\}
 
-} can be issued after [set_block_parameter]
+\} can be issued after \[set_block_parameter\]
 
-run_complete: {
+**run_complete**: \{
 
-"results": {...}
+"results": \{...\}
 
-} can be issued after [run_model]
+\} can be issued after \[run_model\]
 
-
+&nbsp;
 
 Описание Command/Event взаимодействия Frontend - Intermediate Representation (IR) описаны на доске:
 
-https://miro.com/app/board/uXjVH6wR280=/
+ https://miro.com/app/board/uXjVH6wR280=/
+
+&nbsp;
 
