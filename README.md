@@ -102,7 +102,7 @@ Three microservices are about to be built:
 
 \<Frontend\>
 
-1. Utilize optimistic approach. Fronted smoothly move all selected entities together. When RMB is released - calculate delta position and send move_selection command to IR.
+1. Utilize optimistic approach. Fronted smoothly move all selected entities together. When LMB is released - calculate delta position and send move_selection command to IR.
 
 \<IR\>
 
@@ -373,128 +373,163 @@ We employ microservices for frontend, IR and backend (http requests with json-li
 
 Every request from frontend to IR have the following format:
 
-\{
-
- request_id: xxx,
-
- commands: \[...\]
-
-\}
+```
+{
+	request_id: xxx,
+	commands: [...]
+}
+```
 
 Every response from IR to frontend have format:
 
-\{
-
- parent_request_id: xxx,
-
- events: \[...\]
-
-\}
+```
+{
+	parent_request_id: xxx,
+	events: [...]
+}
+```
 
 Every command have format:
 
-\{
-
- type: "add_block",
-
- payload: \{...\}
-
-\}
+```
+{
+	type: "add_block",
+	payload: {...}
+}
+```
 
 Alike for events:
 
-\{
+```
+{
+	type: "block_added",
+	payload: {...}
+}
+```
 
- type: "block_added",
+**Here is payloads for every event:**
 
- payload: \{...\}
+{red}(add_block): 
 
-\}
+```
+{
+	"block_type": "Conv2D",
+	"position": { "x": 320.0, "y": 200.0 },
+	"angle": 0,
+	"parent_system": "ParentCNN_0"
+}
+```
 
-**Here is payloads for every command:**
+ can lead to \[block_added\]
 
-add_block: \{
+{red}(remove_selection): 
 
-"block_type": "Conv2D",
-"position": \{ "x": 320.0, "y": 200.0 \},
-"angle": 0,
-"parent_system": "ParentCNN_0"
+```
+{
+	"block_ids": ["b42"],
+	"connection_ids": ["c42"]
+}
+```
 
-\} can lead to \[block_added\]
+ can lead to \[port_value_updated\]
 
-remove_selection: \{
+{red}(rotate_selection): 
 
-"block_ids": \["b42"\],
+```
+{
+	"block_ids": ["b42", "c44"],
+	"delta_angle": -90,
+}
+```
 
-"connection_ids": \["c42"\]
+ can lead to \[\]
 
-\} can lead to \[port_value_updated\]
+{red}(resize_selection): 
 
-rotate_selection: \{
+```
+{
+	"entity_ids": ["b42", "c44"]
+	"scale_ratio": { "kx": 1.2, "ky": 0.9 }
+}
+```
 
-"block_ids": \["b42", "c44"\],
+ can lead to \[\]
 
-"delta_angle": -90,
+{red}(move_selection): 
 
-\} can lead to \[\]
+```
+{
+	"entity_ids": ["b42", "c44"]
+	"delta_position": { "x": 20.0, "y": -40.0 }
+}
+```
 
-resize_selection: \{
+ can lead to \[\]
 
-"entity_ids": \["b42", "c44"\]
+{red}(set_block_parameter): 
 
-"scale_ratio": \{ "kx": 1.2, "ky": 0.9 \}
+```
+{
+	"block_id": "b42",
+	"parameter_name": "kernel_size",
+	"value": "5"
+}
+```
 
-\} can lead to \[\]
+ can lead to \[icon_updated, parameter_updated, port_value_updated, ports_updated, size_changed\]
 
-move_selection: \{
+{red}(add_connection): 
 
-"entity_ids": \["b42", "c44"\]
+```
+{
+	"out_port_id": "p42",
+	"in_port_id": "p41"
+}
+```
 
-"delta_position": \{ "x": 20.0, "y": -40.0 \}
+ can lead to \[connection_added, port_value_updated, connection_failed\]
 
-\} can lead to \[\]
+{red}(save_model): 
 
-set_block_parameter: \{
+```
+{
+	"save_path": "folder1/model1"
+}
+```
 
-"block_id": "b42",
-"parameter_name": "kernel_size",
-"value": "5"
+ can lead to \[\]
 
-\} can lead to \[icon_updated, parameter_updated, port_value_updated, ports_updated, size_changed\]
+{red}(load_model): 
 
-add_connection: \{
+```
+{
+	"load_path": "folder1/model1"
+}
+```
 
-"out_port_id": "p42",
+ can lead to \[block_added, connection_added\]
 
-"in_port_id": "p41"
+{red}(paste_selection): 
 
-\} can lead to \[connection_added, port_value_updated, connection_failed\]
+```
+{
+	"block_id": ["b42"]
+	"connection_ids": ["c31"]
+	"paste_position": { "x": 320.0, "y": 200.0 }
+}
+```
 
-save_model: \{
+ can lead to \[block_added, connection_added\]
 
-"save_path": "folder1/model1"
+{red}(run_model): 
 
-\} can lead to \[\]
+```
+{
+}
+```
 
-load_model: \{
+ can lead to \[run_complete\]
 
-"load_path": "folder1/model1"
-
-\} can lead to \[block_added, connection_added\]
-
-paste_selection: \{
-
-"block_id": \["b42"\]
-
-"connection_ids": \["c31"\]
-
-"paste_position": \{ "x": 320.0, "y": 200.0 \}
-
-\} can lead to \[block_added, connection_added\]
-
-run_model: \{
-
-\} can lead to \[run_complete\]
 
 **Here is payloads for every command:**
 
