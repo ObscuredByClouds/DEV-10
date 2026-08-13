@@ -217,6 +217,7 @@ Three microservices are about to be built:
 \<INTERMEDIATE\>
 
 1. On interaction_5:
+
    1) Get command from frontend;
    2) Validate model;
    3) Construct lightweight model for backend;
@@ -355,7 +356,7 @@ Comply with Undo.
 
 &nbsp;
 
-#### 23) Show domains 
+#### 23) Show domains
 
 Run a graph procedure on IR, that assigns every node a domain id. Nodes inside common domain will have same domain_id. Transition nodes (communications) will be assigned source and destination domain ids. This information gathered into domains_detected Event and sent to Fronted. Every domain's nodes colored with corresponding color. Detected domains now is the part of IR model state, that can be managed by user (united/split).
 
@@ -409,7 +410,7 @@ Alike for events:
 
 **Here is payloads for every event:**
 
-{red}(add_block): 
+**add_block**:
 
 ```
 {
@@ -420,9 +421,9 @@ Alike for events:
 }
 ```
 
- can lead to \[block_added\]
+can lead to \[block_added\]
 
-{red}(remove_selection): 
+**remove_selection**:
 
 ```
 {
@@ -431,9 +432,9 @@ Alike for events:
 }
 ```
 
- can lead to \[port_value_updated\]
+can lead to \[port_value_updated\]
 
-{red}(rotate_selection): 
+**rotate_selection**:
 
 ```
 {
@@ -442,9 +443,9 @@ Alike for events:
 }
 ```
 
- can lead to \[\]
+can lead to \[\]
 
-{red}(resize_selection): 
+**resize_selection**:
 
 ```
 {
@@ -453,9 +454,9 @@ Alike for events:
 }
 ```
 
- can lead to \[\]
+can lead to \[\]
 
-{red}(move_selection): 
+**move_selection**:
 
 ```
 {
@@ -464,9 +465,9 @@ Alike for events:
 }
 ```
 
- can lead to \[\]
+can lead to \[\]
 
-{red}(set_block_parameter): 
+**set_block_parameter**:
 
 ```
 {
@@ -476,9 +477,9 @@ Alike for events:
 }
 ```
 
- can lead to \[icon_updated, parameter_updated, port_value_updated, ports_updated, size_changed\]
+can lead to \[icon_updated, parameter_updated, port_value_updated, ports_updated, size_changed\]
 
-{red}(add_connection): 
+**add_connection**:
 
 ```
 {
@@ -487,9 +488,9 @@ Alike for events:
 }
 ```
 
- can lead to \[connection_added, port_value_updated, connection_failed\]
+can lead to \[connection_added, port_value_updated, connection_failed\]
 
-{red}(save_model): 
+**save_model**:
 
 ```
 {
@@ -497,9 +498,9 @@ Alike for events:
 }
 ```
 
- can lead to \[\]
+can lead to \[\]
 
-{red}(load_model): 
+**load_model**:
 
 ```
 {
@@ -507,9 +508,9 @@ Alike for events:
 }
 ```
 
- can lead to \[block_added, connection_added\]
+can lead to \[block_added, connection_added\]
 
-{red}(paste_selection): 
+**paste_selection**:
 
 ```
 {
@@ -519,167 +520,203 @@ Alike for events:
 }
 ```
 
- can lead to \[block_added, connection_added\]
+can lead to \[block_added, connection_added\]
 
-{red}(run_model): 
+**run_model**:
 
 ```
 {
 }
 ```
 
- can lead to \[run_complete\]
-
+can lead to \[run_complete\]
 
 **Here is payloads for every command:**
 
-**block_added**: \{
+**block_added**:
 
-"block_id": "b42",
-"block_type": "Conv2D",
-"name": "Conv2D 3",
-"position": \{ "x": 320.0, "y": 200.0 \},
+```
+{
+	"block_id": "b42",
+	"block_type": "Conv2D",
+	"name": "Conv2D 3",
+	"position": { "x": 320.0, "y": 200.0 },
+	"size": {"width": 4.0, "height": 4.0},
+	"angle": 0,
+	"icon": "icons/blocks/conv2d_32x32.svg",
+	"ports": [...],
+	"parameters": [...]
+}
+```
 
-"size": \{"width": 4.0, "height": 4.0\},
-"angle": 0,
-"icon": "icons/blocks/conv2d_32x32.svg",
-"ports": \[...\],
-"parameters": \[...\]
+can be issued after \[add_block, load_model, paste_selection\]
 
-\} can be issued after \[add_block, load_model, paste_selection\]
+where each **parameter** is:
 
-where each parameter is:
+```
+{
+	"backend_name": "kernel_size",
+	"display_name": "Kernel",
+	"value": 3,
+	"type": "int",
+	"visible": true
+} 
+```
 
-\{
+or
 
-"backend_name": "kernel_size",
-"display_name": "Kernel",
-"value": 3,
-"type": "int"
+```
+{
+	"backend_name": "activation",
+	"display_name": "Activation",
+	"value": "relu",
+	"type": "choice",
+	"options": ["relu","sigmoid"],
+	"visible": "false"
+}
+```
 
-"visible": true,
+and every **port** is
 
-\} or \{
-"backend_name": "activation",
-"display_name": "Activation",
-"value": "relu",
-"type": "choice",
-"options": \["relu","sigmoid"\],
+```
+{
+	"position": { "x": 320.0, "y": 200.0 },
+	"size": {"width": 4.0, "height": 4.0},
+	"port_id" : "p42",
+	"name": "input",
+	"causality": "in",
+	"value": {...}
+}
+```
 
-"visible": false
+and **value** in port is
 
-\}
+```
+{
+	"type": "tensor",
+	"shape": [?],
+	"dtype": "float16"
+}
+```
 
-and every port is \{
+or
 
-"position": \{ "x": 320.0, "y": 200.0 \},
+```
+{
+	"type": "tuple",
+	"value": {
+		0: {
+			type": "tensor",
+			shape": [?],
+			dtype": "float32",
+		},
+		1: {
+			type": "tuple",
+			value": {<tuple format value>}
+		}
+	}
+}
+```
 
-"size": \{"width": 4.0, "height": 4.0\},
+**connection_added**:
 
-"port_id" : "p42",
-"name": "input",
-"causality": "in",
-"value": \{...\}
+```
+{
+	"connection_id": "123xx",
+	"out_port_id": "p42",
+	"in_port_id": "p41"
+} 
+```
 
-\}
+can be issued after \[add_connection, load_model, paste_selection\]
 
-and value in port is \{
+**connection_failed**:
 
-"type": "tensor",
-"shape": \[?\],
-"dtype": "float16",
-\} or \{
+```
+{
+}
+```
 
-"type": "tuple",
-"value": \{
-0: \{
-type": "tensor",
-shape": \[?\],
-dtype": "float32",
-\},
-1: \{
-type": "tuple",
-value": \{\<tuple format value\>\}
-\}
+can be issued after \[add_connection\]
 
-\}
+**port_value_updated**:
 
-\}
+```
+{
+	"port_id": "123xx",
+	"value": {
+		"type": "tensor",
+		"shape": [?],
+		"dtype": "float16",
+	}
+}
+```
 
-**connection_added**: \{
+can be issued after \[set_block_parameter, add_connection, remove_selection\]
 
-"connection_id": "123xx",
+**parameter_updated**:
 
-"out_port_id": "p42",
+```
+{
+	"block_id": "123xx",
+	"parameter_name": "apply_bias",
+	"value": "false",
+	"visible": "false"
+}
+```
 
-"in_port_id": "p41"
+can be issued after \[set_block_parameter\]
 
-\} can be issued after \[add_connection, load_model, paste_selection\]
+**icon_updated**:
 
-**connection_failed**: \{
+```
+{
+	"block_id": "b42",
+	"icon":"icons/blocks/conv2d_2_port.svg",
+}
+```
 
-\} can be issued after \[add_connection\]
+can be issued after \[set_block_parameter\]
+**message**:
 
-**port_value_updated**: \{
+```
+{
+	"message": "internal error"
+}
+```
 
-"port_id": "123xx",
+can be issued after \[any\]
 
-"value": \{
+**ports_updated**:
 
- "type": "tensor",
+```
+{
+	"block_id": xxx,
+	"ports": []
+}
+```
 
- "shape": \[?\],
+can be issued after \[set_block_parameter\]
 
- "dtype": "float16",
+**size_changed**:
 
-\},
+```
+{
+	"size": {"width": 4.0, "height": 4.0}
+}
+```
 
-\} can be issued after \[set_block_parameter, add_connection, remove_selection\]
+can be issued after \[set_block_parameter\]
 
-**parameter_updated**: \{
+**run_complete**:
 
-"block_id": "123xx",
+```
+{
+	"results": {...}
+}
+```
 
-"parameter_name": "apply_bias",
-
-"value": "false",
-
-"visible": "false"
-
-\} can be issued after \[set_block_parameter\]
-
-**icon_updated**: \{
-
-"block_id": "b42",
-
-"icon":"icons/blocks/conv2d_2_port.svg",
-
-\} can be issued after \[set_block_parameter\]
-**message**: \{
-
-"message": "internal error"
-
-\} can be issued after \[any\]
-
-**ports_updated**: \{
-
-"block_id": xxx,
-
-"ports": \[\]
-
-\} can be issued after \[set_block_parameter\]
-
-**size_changed**: \{
-
-"size": \{"width": 4.0, "height": 4.0\}
-
-\} can be issued after \[set_block_parameter\]
-
-**run_complete**: \{
-
-"results": \{...\}
-
-\} can be issued after \[run_model\]
+can be issued after \[run_model\]
 
 &nbsp;
 
