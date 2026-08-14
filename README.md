@@ -42,7 +42,9 @@ Three microservices are about to be built:
 
 1. User double-clicks on block in block library, or drag-and-drop the block on current canvas.
 
-2. Frontend acquire (block type, birth position, layout direction, ..), formulate request to IR (with add_block command) and sends, awaiting response;
+2. immediately draw a placeholder block in this position
+
+3. Frontend acquire (block type, birth position, layout direction, ..), formulate request to IR (with add_block command) and sends, awaiting response;
 
 \<IR\>
 
@@ -84,8 +86,6 @@ Three microservices are about to be built:
 
 1. Get commands from frontend. Apply deltas to update rotations and positions of every block.
 
-&nbsp;
-
 #### **4) Resize selection** (blocks. single or multiple).
 
 \<Frontend\>
@@ -108,13 +108,14 @@ Three microservices are about to be built:
 
 1. Get command from frontend. Apply delta to update positions of every block.
 
-&nbsp;
+*Commands that modify the geometry of selected blocks (`rotate_selection`, `resize_selection`, `move_selection`) contain **new absolute values** for every changed block.*
 
 #### **6) Change block parameter.**
 
 \<Frontend\>
 
-1. When new value is set in UI block settings - send set_block_parameter command to IR, containing new target value.
+1. When new value is set in UI block settings, perform simple checks on the value to ensure it is within the acceptable range
+2. Send set_block_parameter command to IR, containing new target value.
 
 \<IR\>
 
@@ -137,6 +138,8 @@ Three microservices are about to be built:
 \<Frontend\>
 
 1. When ports are connected - immediately draw a connection. Send add_connection command to IR.
+2. The frontend *must* do cheap syntactic checks
+3. Never let the frontend *reject* silently on a rule IR doesn't share — anything ambiguous goes to IR.
 
 \<IR\>
 
@@ -156,7 +159,7 @@ Three microservices are about to be built:
 
 \<Frontend\>
 
-1. Immediately disc onnect GUI connection. Send request to IR.
+1. Immediately disconnect GUI connection. Send request to IR.
 
 \<IR\>
 
@@ -348,7 +351,7 @@ Send command to IR. IR generates python, torch-like code and saves to some file.
 
 Utilize delta approach with versioning.
 
-&nbsp;
+![](https://i.imgur.com/QBQyXxA.png)
 
 #### 22) Redo
 
@@ -377,6 +380,7 @@ Every request from frontend to IR have the following format:
 ```
 {
 	request_id: xxx,
+	base_version: xxx,
 	commands: [...]
 }
 ```
@@ -386,6 +390,7 @@ Every response from IR to frontend have format:
 ```
 {
 	parent_request_id: xxx,
+	version: xxx,
 	events: [...]
 }
 ```
@@ -421,7 +426,7 @@ Alike for events:
 }
 ```
 
-can lead to \[block_added\]
+can lead to \[block_added, command_failed\]
 
 **remove_selection**:
 
@@ -432,40 +437,40 @@ can lead to \[block_added\]
 }
 ```
 
-can lead to \[port_value_updated\]
+can lead to \[port_value_updated, command_failed\]
 
 **rotate_selection**:
 
 ```
 {
-	"block_ids": ["b42", "c44"],
-	"delta_angle": -90,
+	"block_id": ["b42"],
+	"angle": 90
 }
 ```
 
-can lead to \[\]
+can lead to \[command_succeeded, command_failed\]
 
 **resize_selection**:
 
 ```
 {
-	"entity_ids": ["b42", "c44"]
-	"scale_ratio": { "kx": 1.2, "ky": 0.9 }
+	"entity_id": ["b42"],
+	"size": {"width": 4.0, "height": 4.0}
 }
 ```
 
-can lead to \[\]
+can lead to \[command_succeeded, command_failed\]
 
 **move_selection**:
 
 ```
 {
-	"entity_ids": ["b42", "c44"]
-	"delta_position": { "x": 20.0, "y": -40.0 }
+	"entity_id": ["b42"]
+	"position": { "x": 20.0, "y": -40.0 }
 }
 ```
 
-can lead to \[\]
+can lead to \[command_succeeded, command_failed\]
 
 **set_block_parameter**:
 
@@ -477,7 +482,7 @@ can lead to \[\]
 }
 ```
 
-can lead to \[icon_updated, parameter_updated, port_value_updated, ports_updated, size_changed\]
+can lead to \[icon_updated, parameter_updated, port_value_updated, ports_updated, size_changed, command_failed\]
 
 **add_connection**:
 
@@ -488,7 +493,7 @@ can lead to \[icon_updated, parameter_updated, port_value_updated, ports_updated
 }
 ```
 
-can lead to \[connection_added, port_value_updated, connection_failed\]
+can lead to \[connection_added, port_value_updated, command_failed\]
 
 **save_model**:
 
@@ -498,7 +503,7 @@ can lead to \[connection_added, port_value_updated, connection_failed\]
 }
 ```
 
-can lead to \[\]
+can lead to \[command_succeeded, command_failed\]
 
 **load_model**:
 
@@ -508,7 +513,7 @@ can lead to \[\]
 }
 ```
 
-can lead to \[block_added, connection_added\]
+can lead to \[block_added, connection_added, command_failed\]
 
 **paste_selection**:
 
@@ -520,7 +525,7 @@ can lead to \[block_added, connection_added\]
 }
 ```
 
-can lead to \[block_added, connection_added\]
+can lead to \[block_added, connection_added, command_failed\]
 
 **run_model**:
 
@@ -580,7 +585,7 @@ and every **port** is
 
 ```
 {
-	"position": { "x": 320.0, "y": 200.0 },
+	"position": { "x": 1.0, "y": 0.7 },
 	"size": {"width": 4.0, "height": 4.0},
 	"port_id" : "p42",
 	"name": "input",
@@ -588,6 +593,8 @@ and every **port** is
 	"value": {...}
 }
 ```
+
+position in  port is relative
 
 and **value** in port is
 
@@ -629,15 +636,6 @@ or
 ```
 
 can be issued after \[add_connection, load_model, paste_selection\]
-
-**connection_failed**:
-
-```
-{
-}
-```
-
-can be issued after \[add_connection\]
 
 **port_value_updated**:
 
@@ -718,7 +716,44 @@ can be issued after \[set_block_parameter\]
 
 can be issued after \[run_model\]
 
-&nbsp;
+**block_removed:**
+
+```
+{
+	"block_id": xxx
+}
+```
+
+can be issued after \[undo, redo\]
+
+**connections_removed:**
+
+```
+{
+	"connection_id": "123xx"
+}
+```
+
+can be issued after \[undo, redo\]
+
+**command_failed:**
+
+```
+{
+	"error": "msg"
+}
+```
+
+can be issued after unsuccessful commands
+
+**command_succeeded**:
+
+```
+{
+}
+```
+
+can be issued after successful commands
 
 Описание Command/Event взаимодействия Frontend - Intermediate Representation (IR) описаны на доске:
 
