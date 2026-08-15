@@ -295,7 +295,44 @@ Three microservices are about to be built:
 
 1. Get data from IR. Spawn new objects.
 
-&nbsp;
+#### **15) Resync**
+
+\<Frontend\>
+
+1. Fontend is responsible for keeping its state consistant with IR state
+2. In these cases frontend requests resync from IR, by sending load_model command:
+   1. receiving any event with "version" ≠ "base_version"\+1 
+   2. receiving hash that doesn't match local hash
+   3. receiving error "state_conflict"
+
+\<IR\>
+
+1. same as **load_model**
+
+2. send error "state_conflict" after receiving command with "base_version" ≠  "version"
+
+\<Frontend\>
+
+1. Make smooth transition between recieved and current state
+
+#### **16) Get Hash**
+
+\<Frontend\>
+
+1. Fontend periodically sends get_hash command to keep consistency
+
+\<IR\>
+
+1. Compute and send hash function result
+2. IR always sends event containing hash after these commands:
+   1. Undo
+   2. Redo
+   3. Load_model
+
+\<Frontend\>
+
+1. compare hash function result of local state
+2. Perform resync in case of mismatch
 
 ### **Planned features:**
 
@@ -513,7 +550,7 @@ can lead to \[command_succeeded, command_failed\]
 }
 ```
 
-can lead to \[block_added, connection_added, command_failed\]
+can lead to \[block_added, connection_added, command_failed, hash\]
 
 **paste_selection**:
 
@@ -535,6 +572,15 @@ can lead to \[block_added, connection_added, command_failed\]
 ```
 
 can lead to \[run_complete\]
+
+**get_hash**:
+
+```
+{
+}
+```
+
+can lead to \[hash\]
 
 **Here is payloads for every command:**
 
@@ -746,6 +792,8 @@ can be issued after \[undo, redo\]
 
 can be issued after unsuccessful commands
 
+"state_conflict" error issued after receiving command with "base_version" ≠  "version"
+
 **command_succeeded**:
 
 ```
@@ -754,6 +802,18 @@ can be issued after unsuccessful commands
 ```
 
 can be issued after successful commands
+
+**hash**:
+
+```
+{
+	"hash": "34h6i4g6uy53k45h64kj3h5"
+}
+```
+
+can be issued after \[undo, redo, load_model\]
+
+&nbsp;
 
 Описание Command/Event взаимодействия Frontend - Intermediate Representation (IR) описаны на доске:
 
