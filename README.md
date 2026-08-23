@@ -32,7 +32,50 @@ Three microservices are about to be built:
 2. **Intermediate** representation (IR), keeping all 100k blocks inside, but without frontend machinery. Other blocks are rendered and instantiated in GUI only if nested block is entered. And also there is a third model, instantiated only at "run". IR is a logic owner, responsible for most business logic, focusing on model creation.
 3. **Backend** service, playing it's part only when "run" clicked by user. Sequence of commands reaches the backend, it gets the lightweight model and run it, performing progress/warnings/errors events push back to IR and frontend. This is basically View-Model-Controller architecture modification. Here model and controller are united in IR, and also separate backend micro-service is used for model simulation.
 
-&nbsp;
+### Monotonically Increasing State Version Mechanism
+
+The mechanism is used in the interaction between IR and the frontend. It is designed to ensure strict consistency between the model state on the IR side and the local representation of the frontend client. It allows the client to unambiguously determine whether its local copy of the model is up-to-date and prevents the application of commands based on outdated data on the IR side.
+
+#### Core Principles
+
+* **Single source of truth** – IR stores the current model state version (`version`) and increments it by 1 after each successful application of a command that modifies the model.
+
+* **Monotonicity** – the version never decreases, never resets, and is never reused throughout the entire lifecycle of the model on the server.
+
+* **Version on every event** – all events sent by IR to clients contain a `version` field indicating the model version **after** the changes that caused this event have been applied.
+
+* **Validation on command reception** – every state-modifying command from the client contains a `base_version` field. IR compares it with the current version before execution.
+
+#### IR Operation Rules
+
+* Upon receiving a command:
+
+  * If `base_version` is **less than** the current `version`, IR rejects the command, returning `command_failed` with the error code `state_conflict` and the actual current version.
+
+  * If it **equals** the current version, IR executes the command.
+
+  * After successful execution, IR increments `version` by 1 and generates a response containing the new version value.
+
+* If a command does not modify the model, the version is **not incremented**, but the response still contains the current version.
+
+#### Frontend Operation Rules
+
+* **Tracking the latest version**: the client keeps track of `last_seen_version` – the maximum version received from IR.
+
+* **Sending commands**: when forming a command, the client includes `base_version`. This means: "I am basing my actions on model version X."
+
+* **Event handling**:
+
+  * Upon receiving an event with a `version`, the client updates `last_seen_version`.
+
+  * If a gap is detected, the client understands that it has missed events and initiates a synchronization procedure.
+
+* **Handling `command_failed` with `state_conflict`**:
+
+  1. Roll back all optimistic changes associated with the rejected command.
+  2. Notify the user about the conflict.
+  3. Request the current state.
+  4. After the update, the user can retry the action.
 
 ### Pipelines for every interaction:
 
@@ -301,7 +344,7 @@ Three microservices are about to be built:
 
 1. Fontend is responsible for keeping its state consistant with IR state
 2. In these cases frontend requests resync from IR, by sending load_model command:
-   1. receiving any event with "version" ≠ "base_version"\+1 
+   1. receiving any event with "version" ≠ "base_version"\+1
    2. receiving hash that doesn't match local hash
    3. receiving error "state_conflict"
 
