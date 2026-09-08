@@ -2,11 +2,11 @@
 
 ### General description:
 
-We create an application for NN modeling. The general aim is to build a cloud version. Suitable for different models, workloads and hardware.
+We create an application for NN modeling. The general aim is to build a cloud version, suitable for different models, workloads and hardware.
 
-В рамках настоящей задачи предстоит архитектурно разделить frontend и бизнес-логику.  Frontend должен стать легковесным микро-сервисом, ответственным за отрисовку и взаимодействие с пользователем.
+It is needed to separate the frontend and business logic. Frontend must be a lightweight representation and micro-service, responsible for displaying and user interaction.
 
-The task is to implement general architecture of `Intermediate` micro-service, setup and define all interfaces, requests and responses, utilizing `command/event pattern`. Below is detailed description.
+Our task now is to implement general architecture of `Intermediate` micro-service, setup and define all interfaces, requests and responses, utilizing `command/event pattern`. And below is detailed description.
 
 ### Terms and definitions:
 
@@ -34,17 +34,20 @@ Three microservices are about to be built:
 
 ### Monotonically Increasing State Version Mechanism
 
-The mechanism is used in the interaction between IR and the frontend. It is designed to ensure strict consistency between the model state on the IR side and the local representation of the frontend client. It allows the client to unambiguously determine whether its local copy of the model is up-to-date and prevents the application of commands based on outdated data on the IR side.
+To keep frontend-IR sync in tact, we employ monotonically increasing state, that is incremented on IR and checked on frontend.
+It is designed to ensure strict consistency between the model state on the IR side and the local representation of the frontend client. It allows the client to unambiguously determine whether its local copy of the model is up-to-date and prevents the application of commands based on outdated data on the IR side.
 
 #### Core Principles
 
-* **Single source of truth** – IR stores the current model state version (`version`) and increments it by 1 after each successful application of a command that modifies the model.
+* **Single source of truth** – IR stores the current model state version (`version`) and increments it by 1 after each successful processing of a request that modifies the model.
 
 * **Monotonicity** – the version never decreases, never resets, and is never reused throughout the entire lifecycle of the model on the server.
 
 * **Version on every event** – all events sent by IR to clients contain a `version` field indicating the model version **after** the changes that caused this event have been applied.
 
-* **Validation on command reception** – every state-modifying command from the client contains a `base_version` field. IR compares it with the current version before execution.
+* **Validation on command reception** – every command from the client contains a `base_version` field. IR compares it with the current version before execution. IR have a queue of requests, processed in order.
+
+* **Every mutation is fully described by the emitted events**, independent of who initiated it. The initiating client applies them idempotently (removing an already‑removed block is a no‑op; setting geometry it already has is a no‑op).
 
 #### IR Operation Rules
 
@@ -54,21 +57,19 @@ The mechanism is used in the interaction between IR and the frontend. It is desi
 
   * If it **equals** the current version, IR executes the command.
 
-  * After successful execution, IR increments `version` by 1 and generates a response containing the new version value.
-
-* If a command does not modify the model, the version is **not incremented**, but the response still contains the current version.
+  * After successful execution, IR increments `version` by 1 and generates a response containing events for new version.
 
 #### Frontend Operation Rules
 
-* **Tracking the latest version**: the client keeps track of `last_seen_version` – the maximum version received from IR.
+* **Tracking the latest version**: the client keeps track of local `version` – the maximum version received from IR.
 
 * **Sending commands**: when forming a command, the client includes `base_version`. This means: "I am basing my actions on model version X."
 
 * **Event handling**:
 
-  * Upon receiving an event with a `version`, the client updates `last_seen_version`.
+  * Upon receiving an event with a `version`, the client updates local `version`.
 
-  * If a gap is detected, the client understands that it has missed events and initiates a synchronization procedure.
+  * If a gap is detected (got version+2), the client understands that it has missed some delta events for previous and send a re-synchronization command.
 
 * **Handling `command_failed` with `state_conflict`**:
 
@@ -85,7 +86,7 @@ The mechanism is used in the interaction between IR and the frontend. It is desi
 
 1. User double-clicks on block in block library, or drag-and-drop the block on current canvas.
 
-2. immediately draw a placeholder block in this position
+2. immediately draw a placeholder block in this position.
 
 3. Frontend acquire (block type, birth position, layout direction, ..), formulate request to IR (with add_block command) and sends, awaiting response;
 
@@ -111,7 +112,7 @@ The mechanism is used in the interaction between IR and the frontend. It is desi
 
 1. Get command. Apply changes to IR model. Proceed shape inference to get new port values for every dependent block (port value = None inference).
 
-2. Prepare port update metadata. Send port_value_updated event (optional, and possibly several).
+2. Prepare port update metadata. Send port_value_updated event (optional, and possibly several). Togetger with block_removed / connection_removed events.
 
 \<Frontend\>
 
@@ -188,7 +189,7 @@ The mechanism is used in the interaction between IR and the frontend. It is desi
 
 1. Get data. Validate connection (port types, shapes, connection conflicts, other rules).
 
-2. If invalid - send connection_failed event to Frontend. Remove connection.
+2. If invalid - send connection_failed and connection_removed events to Frontend. Remove connection.
 
 3. If Valid - process chain shape inference, send connection_added and port_value_updated (optional and several) event(s) to Frontend.
 
@@ -345,37 +346,16 @@ The mechanism is used in the interaction between IR and the frontend. It is desi
 1. Fontend is responsible for keeping its state consistant with IR state
 2. In these cases frontend requests resync from IR, by sending load_model command:
    1. receiving any event with "version" ≠ "base_version"\+1
-   2. receiving hash that doesn't match local hash
-   3. receiving error "state_conflict"
+   2. receiving error "state_conflict"
 
 \<IR\>
 
-1. same as **load_model**
-
-2. send error "state_conflict" after receiving command with "base_version" ≠  "version"
+1. create snapshot using state in internal memory. Send to IR.
 
 \<Frontend\>
 
 1. Make smooth transition between recieved and current state
 
-#### **16) Get Hash**
-
-\<Frontend\>
-
-1. Fontend periodically sends get_hash command to keep consistency
-
-\<IR\>
-
-1. Compute and send hash function result
-2. IR always sends event containing hash after these commands:
-   1. Undo
-   2. Redo
-   3. Load_model
-
-\<Frontend\>
-
-1. compare hash function result of local state
-2. Perform resync in case of mismatch
 
 ### **Planned features:**
 
@@ -430,6 +410,8 @@ Send command to IR. IR generates python, torch-like code and saves to some file.
 #### 21) Undo
 
 Utilize delta approach with versioning.
+IR contains cyclic array with states. Each state is just a int number assosiated with delta- on previous version and delta+ on next version (redo, if any future state exist).
+When block added, delta+ is block_added event. delta- is block_removed event -like metadata. We thinking on reusing the events to represent deltas for versioning.
 
 ![](https://i.imgur.com/QBQyXxA.png)
 
@@ -500,6 +482,7 @@ Alike for events:
 ```
 {
 	"block_type": "Conv2D",
+   "system_id": "c14",
 	"position": { "x": 320.0, "y": 200.0 },
 	"angle": 0,
 	"parent_system": "ParentCNN_0"
@@ -517,7 +500,7 @@ can lead to \[block_added, command_failed\]
 }
 ```
 
-can lead to \[port_value_updated, command_failed\]
+can lead to \[port_value_updated, command_failed, connection_removed, block_removed\]
 
 **rotate_selection**:
 
@@ -528,7 +511,7 @@ can lead to \[port_value_updated, command_failed\]
 }
 ```
 
-can lead to \[command_succeeded, command_failed\]
+can lead to \[command_failed\]
 
 **resize_selection**:
 
@@ -539,7 +522,7 @@ can lead to \[command_succeeded, command_failed\]
 }
 ```
 
-can lead to \[command_succeeded, command_failed\]
+can lead to \[command_failed\]
 
 **move_selection**:
 
@@ -550,7 +533,7 @@ can lead to \[command_succeeded, command_failed\]
 }
 ```
 
-can lead to \[command_succeeded, command_failed\]
+can lead to \[command_failed\]
 
 **set_block_parameter**:
 
@@ -562,18 +545,19 @@ can lead to \[command_succeeded, command_failed\]
 }
 ```
 
-can lead to \[icon_updated, parameter_updated, port_value_updated, ports_updated, size_changed, command_failed\]
+can lead to \[icon_updated, parameter_updated, port_value_updated, ports_updated, size_changed, command_failed, connection_removed\]
 
 **add_connection**:
 
 ```
 {
+   "system_id": "c14",
 	"out_port_id": "p42",
 	"in_port_id": "p41"
 }
 ```
 
-can lead to \[connection_added, port_value_updated, command_failed\]
+can lead to \[connection_added, connection_removed, port_value_updated, command_failed\]
 
 **save_model**:
 
@@ -583,7 +567,7 @@ can lead to \[connection_added, port_value_updated, command_failed\]
 }
 ```
 
-can lead to \[command_succeeded, command_failed\]
+can lead to \[command_failed\]
 
 **load_model**:
 
@@ -599,9 +583,10 @@ can lead to \[block_added, connection_added, command_failed, hash\]
 
 ```
 {
-	"block_id": ["b42"]
-	"connection_ids": ["c31"]
-	"paste_position": { "x": 320.0, "y": 200.0 }
+   "system_id": "c14",
+	"block_id": ["b42"],
+	"connection_ids": ["c31"],
+	"paste_position": { "x": 320.0, "y": 200.0 },
 }
 ```
 
@@ -625,7 +610,32 @@ can lead to \[run_complete\]
 
 can lead to \[hash\]
 
-**Here is payloads for every command:**
+**enter_system**:
+
+```
+{
+   system_id: "c14",
+}
+```
+
+**get_snapshot**:
+
+```
+{
+   system_id: "c14",
+}
+```
+can lead to \[shapshot\]
+
+**get_events_since**:
+
+```
+{
+   from_version: "123",
+}
+```
+can lead to \[shapshot\]
+**Here is payloads for every event:**
 
 **block_added**:
 
@@ -634,6 +644,7 @@ can lead to \[hash\]
 	"block_id": "b42",
 	"block_type": "Conv2D",
 	"name": "Conv2D 3",
+   "system_id": "c14",
 	"position": { "x": 320.0, "y": 200.0 },
 	"size": {"width": 4.0, "height": 4.0},
 	"angle": 0,
@@ -813,7 +824,7 @@ can be issued after \[run_model\]
 }
 ```
 
-can be issued after \[undo, redo\]
+can be issued after \[undo, redo, remove_selection\]
 
 **connections_removed:**
 
@@ -823,7 +834,7 @@ can be issued after \[undo, redo\]
 }
 ```
 
-can be issued after \[undo, redo\]
+can be issued after \[undo, redo, remove_selection, add_connection, set_block_parameter\]
 
 **command_failed:**
 
@@ -837,30 +848,10 @@ can be issued after unsuccessful commands
 
 "state_conflict" error issued after receiving command with "base_version" ≠  "version"
 
-**command_succeeded**:
 
-```
-{
-}
-```
-
-can be issued after successful commands
-
-**hash**:
-
-```
-{
-	"hash": "34h6i4g6uy53k45h64kj3h5"
-}
-```
-
-can be issued after \[undo, redo, load_model\]
 
 &nbsp;
 
-Описание Command/Event взаимодействия Frontend - Intermediate Representation (IR) описаны на доске:
-
- https://miro.com/app/board/uXjVH6wR280=/
-
-&nbsp;
-
+So, that was what we came with. You need to review this architecture and general structure.
+You must elaborate and reveal all hidden and not well-stated aspects, as well as resolve all potential problems, conflicts and anti-patterns. Provide all reasonable changes in your opinion.
+In future we need flexible web tool with multi-user support. Each user will have ability to login, access his space, open models, edit them, save, export, run and so on.  
