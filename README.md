@@ -1,14 +1,35 @@
 ### General description:
 
-We create an application for NN modeling. The general aim is to build a cloud version, suitable for different models, workloads and hardware.
+We create an application for AI Data Center modeling. The general aim is to build a cloud modeling tool, capable of modeling wide scope of AI scenarios, including NN training, inference, Agentic workloads, tool calls, network transfers, user endpoints and other effects.
+The focus now is Agentic workloads (multiple user sessions from different endpoints, loading the cluster, inference services and network). We have backend part almost ready. And now we are going to develop flexible and scalable microservice architecture to provide best SaaS as possible. 
 
-It is needed to separate the frontend and business logic. Frontend must be a lightweight representation and micro-service, responsible for displaying and user interaction.
 
-Our task now is to implement general architecture of `Intermediate` micro-service, setup and define all interfaces, requests and responses, utilizing `command/event pattern`. And below is detailed description.
+### Target micro-services:
+
+We separate frontend and business logic.
+We propose three main micro-services and couple of helpers:
+
+1) **Backend** (python, DES, takes declarative model description, launch simulation, throw back intermediate and final results).
+Backend service, playing it's part only when "run" clicked by user. Sequence of commands reaches the backend, it gets the lightweight model and run it, performing progress/warnings/errors events push back to IR and frontend. This is basically View-Model-Controller architecture modification. Here model and controller are united in IR, and also separate backend micro-service is used for model simulation.
+2) **Intermediate** (python) Representation (Service that manages frontend and backend interaction, stores the full model user edit now in frontend). We also aim to support collaborative boards and canvases, so multiple users can edit the same model.
+Intermediate representation (IR), keeping all 100k blocks inside, but without frontend machinery. Other blocks are rendered and instantiated in GUI only if nested block is entered. And also there is a third model, instantiated only at "run". IR is a logic owner, responsible for most business logic, focusing on model creation.
+3) **Frontend** (html, css, javascript, vue) Thin handle for user to manage the model. The model is nested, multi-layered. Each time user operates with certain part of model (hardware editor / software editor / ML model editor / N-deep nested layer of ML model or hardware). Frontend is a lightweight representation and micro-service, responsible only for displaying and user interaction.
+Frontend service, managed by user. sending commands to IR (intermediate service), utilizing command/event stream;
+Frontend contains canvas (multiple), each responsible for different part of model specs. Each canvas supports certain blocks presets (blocks library, the panel on the left), from which the user constructs the model. Each preset (block) have certain parameters one can set. This parameters are polymorphic. Some parameters depend on others, some are not visible at certain values of other parameters, some parameters change block icon, size, number of ports and etc. Blocks can be connected through ports.
+There are 3 main canvas pages in our tool.
+   a) hardware editor (and canvas with hardware components (cpu, ram, servers));
+   b) software editor (tools, agents, llm-applications);
+   c) ML model editor (matmuls, collecive ops, data-dependency graph of AI model).
+In this readme, the model editor is discussed mostly. The other ones are symmetrical.
+4) **Protocols** service, that responsible for schema-based unified command/event structures generation for all microservices.
+5) All micro-services combined as git submodules in general **Platform** service, that manages shcema structure generation SaaS deployment and other shared top level logic.
+
+Our task now is to implement general architecture of `Intermediate` micro-service, setup and define all interfaces, requests and responses, utilizing `command/event pattern`. And below is mroe detailed description.
+
 
 ### Terms and definitions:
 
-1) **{red}(Shape \(type\) inference) -** the process of tensor's shape-type propagation and translation
+1) **{red}(Shape \(type\) inference)** - In ML model editor - the process of tensor's shape-type propagation and translation
    (a) from "`IN`" ports to "`OUT`" ports of arbitrary block X;
    (b) from every "OUT" port of block X to corresponding "IN" port of connected block Y.
 
@@ -20,18 +41,12 @@ Our task now is to implement general architecture of `Intermediate` micro-servic
    * **{red}(Optimistic change)** - do the logic (or part), assuming it will comply with IR updates.
    * **{red}(O-P change)** - do the logic (or part) for quick response, but this action can be invalidated by IR later.
 
-3) **{red}(Domain)** - is a subgraph in model directed graph, node set, that can be executed (traversed) independently from other model parts (domains). Represent, for example, single parallel rank. Domains are usually connected with collective operation or multi-processing primitives (Reduce, Scatter, Gather, Send/Recv, AllReduce, ReduceScatter, AllGather, AllToAll, AllToAllv, etc.). Single domain maps to single device.
+3) **{red}(Parallel Domain)** - is a subgraph in ML model directed graph, node set, that can be executed (traversed) independently
+   from other model parts (domains). Represent, for example, single parallel rank. Domains are usually connected with collective operation or multi-processing primitives (Reduce, Scatter, Gather, Send/Recv, AllReduce, ReduceScatter, AllGather, AllToAll, AllToAllv, etc.). Single domain maps to single device.
 
-### Target micro-services:
-
-Three microservices are about to be built:
-
-1. **Frontend** service, managed by user. sending commands to IR (intermediate service), utilizing command/event stream;
-2. **Intermediate** representation (IR), keeping all 100k blocks inside, but without frontend machinery. Other blocks are rendered and instantiated in GUI only if nested block is entered. And also there is a third model, instantiated only at "run". IR is a logic owner, responsible for most business logic, focusing on model creation.
-3. **Backend** service, playing it's part only when "run" clicked by user. Sequence of commands reaches the backend, it gets the lightweight model and run it, performing progress/warnings/errors events push back to IR and frontend. This is basically View-Model-Controller architecture modification. Here model and controller are united in IR, and also separate backend micro-service is used for model simulation.
 
 ### Monotonically Increasing State Mechanism (Undo/Redo)
-Utilize delta approach with versioning.
+For convinient canvas usage, we propose redo undo and etc. We utilize delta approach with versioning.
 IR contains cyclic array with states. Each state is a number assosiated with delta- to previous version and delta+ to next version (redo, if any future state exist).
 When block added, delta+ is blocks_added event. delta- is blocks_removed event metadata.
 Events REUSED to represent deltas for versioning on IR side. Deltas not sent to frontend (client).
