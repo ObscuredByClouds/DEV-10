@@ -1,23 +1,23 @@
 ### General description:
 
 We create an application for AI Data Center modeling. The general aim is to build a cloud modeling tool capable of modeling a wide scope of AI scenarios, including NN training, inference, agentic workloads, tool calls, network transfers, user endpoints and other effects.
-The current focus is agentic workloads: multiple user sessions from different endpoints loading the cluster, inference services and network. The simulation backend is mostly ready. We are now defining a flexible and scalable microservice architecture for the SaaS product.
+The current focus is agentic workloads: multiple user sessions from different endpoints loading the cluster, inference services and network. The simulation backend is mostly ready. We heading for a flexible and scalable microservice architecture for the cloud SaaS product.
+Now we developing V1 platform version.
 
 ### Product scope and v1 decisions
 
-* **Users**: AI engineers, researchers, developers, ML architects and data-center engineers who specify models and run experiments.
+* **Target Users**: AI engineers, researchers, developers, ML architects and data-center engineers who specify models and run experiments.
 * **Model = file; workspace = per-user folders.** A model file is owned by one user. Like Google Drive, collaborators see shared files under "shared with me"; a user can fork a shared file into their own workspace as a new owned copy. The application is the gate to edit and launch a model. v1 has one organization and one region.
 * **Main tabs/editors**:
-  * **Software** - software topology, software configuration and initial deployment parameters (agents, tools, LLM instances, services).
-  * **Hardware** - compute, memory, network and data-center topology.
-  * **Workload** - workload-generator blocks describing what happens in the modeled world and when.
+  * **Software** - software topology, software configuration and initial deployment parameters (Blocks library is agents, tools, LLM instances, services). Each software block instance carries its own declarative deployment parameters and initial deployment list referencing one or more hardware target blocks (for example `initial_deployment: [{hardware_id, amount, <specific parameters for this software>}]`). A Deployment view/mode may visualize placement on the hardware graph; there is no separate config source.
+  * **Hardware** - data-center topology, network, hardware nodes and connections. Blocks library is hardware presets (CPUs, Servers, GPUs).
+  * **Workload** - workload-generator blocks describing what happens in the modeled world and when. Blocks library is workload generators.
   * **ML Model Editor** (separate optional editor, not a root in the model file) - edits reusable ML model representations in a workspace-level **ML model registry**: predefined immutable presets available to every user, plus personal versions/edits of those presets. Software blocks reference registry entries by `(ml_model_id, ml_model_version)`.
-  * **Deployment configuration** - each software block instance carries its own declarative deployment parameters and initial deployment list referencing one or more hardware target blocks (for example `initial_deployment: [{hardware_id, amount, max_users}]`). A Deployment view/mode may visualize placement on the hardware graph; there is no separate config source.
   * **Results** - post-run post-processor. Runs are listed by date; user opens a run's report/traces, and can select two runs for basic side-by-side metric comparison. Rich visual diff/heatmap/playback is later.
-* **Workload model**: workload is an explicit graph of workload-generator blocks on the Workload canvas, not a separate client-authored `RunConfig`. Generators are regular catalog blocks with regular parameters: samplers, references to software/ML-registry/hardware endpoints, session/request/tool/subagent parameters, context compaction, seeds, custom Markov chains. v1 permits exactly one workload generator block placed on the canvas; the placed block is the active generator. Multiple/additive generator workloads are deferred. Workload is the last setup stage.
+* **Workload model**: workload - what happens in simulation. Source of actions. On canvas this is an explicit graph of workload-generator blocks (possibly with no connections), not a separate client-authored `RunConfig`. Generators are regular catalog blocks with regular parameters: samplers, references to software/ML-registry/hardware endpoints, session/request/tool/subagent parameters, context compaction, seeds, custom Markov chains. v1 permits exactly one workload generator block placed on the canvas; the placed block is the active generator. Multiple/additive generator workloads are deferred. Workload is the last setup stage.
 * **Run outputs**:
   * workload traces per workload kind (nested Perfetto-like complete events per session: LLM/TOOL/DECODE/PREFILL/CONVERSATION);
-  * software traces only for software explicitly requested to be traced (LLM queue states, TTFT/TBT/E2E, worker states, KV-block usage, batched tokens; tool resource usage and latencies);
+  * software traces only for software explicitly requested to be traced (LLM queue states, TTFT/TBT/E2E, worker states, KV-block usage, batched tokens; tool resource usage and latencies). Each software have pre-defined tracing policy. This policy defines what PIDs and TIDs there are in trace, and this differs from one software to another;
   * hardware node traces controlled by a universal per-node logging policy (off by default, configurable depth down the nested node tree);
   * formatted simulation report with per-software metrics, global topology and simulation time;
   * optional progress events from the backend to the frontend (~200ms cadence).
